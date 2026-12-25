@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>для тебя 🌸</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden}
+body{display:flex;flex-direction:column;font-family:ui-monospace,Menlo,monospace}
+canvas{flex:1;width:100%;min-height:0}
+#win{margin:0 12px calc(12px + env(safe-area-inset-bottom));background:#16161a;border-radius:12px;color:#aab;font-size:11px;overflow:hidden}
+#bar{padding:8px 12px;border-bottom:1px solid #26262c}
+#bar i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+#code{margin:0;padding:8px 12px;height:80px;line-height:16px;white-space:pre;overflow:hidden}
+#code div{height:16px}
+#code .on{background:#2a2430;color:#ff8fc4}
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="win">
+<div id="bar"><i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i> bloom.js</div>
+<div id="code"></div>
+</div>
+<script>
+const WORD="длятебя",DUR=15;
+const LAYERS=[[5,1.08,1.42,0],[5,.92,1.08,.63],[4,.74,.76,.2],[4,.54,.46,1],[3,.34,.22,.5]];
+const COLORS=["#4a0426","#7d0a42","#b0125c","#df1f78","#ff3d96","#ff7ab8","#ffc2de","#ffffff"];
+const tg=window.Telegram&&window.Telegram.WebApp;
+if(tg){tg.ready();tg.expand()}
+const cv=document.querySelector("canvas"),g=cv.getContext("2d"),code=document.getElementById("code");
+let W,H,cw,ch,cols,rows,atlas={},start=null,parts=null,cells=[];
+
+const clamp=x=>Math.max(0,Math.min(1,x));
+const ease=x=>{x=clamp(x);return x*x*(3-2*x)};
+
+function resize(){
+  const d=Math.min(devicePixelRatio||1,2);
+  W=cv.width=cv.clientWidth*d;
+  H=cv.height=cv.clientHeight*d;
+  cw=W/68;ch=cw*1.35;
+  cols=68;rows=Math.ceil(H/ch);
+  atlas={};
+  for(const l of new Set(WORD))atlas[l]=COLORS.map(c=>{
+    const a=document.createElement("canvas");
+    a.width=Math.ceil(cw*1.4);a.height=Math.ceil(ch*1.3);
+    const x=a.getContext("2d");
+    x.font=`bold ${cw*1.5}px monospace`;x.textBaseline="top";x.fillStyle=c;
+    x.fillText(l,0,0);
+    return a;
+  });
+  parts=null;
+}
+
+function petal(layer,i,u,v,bloom){
+  const [n,len,open,turn]=LAYERS[layer];
+  const tilt=.12+(open-.12)*bloom;
+  const phi=2*Math.PI*i/n+turn;
+  const A=tilt*1.45,B=tilt*.85;
+  const w=len*.68*Math.pow(Math.sin(Math.PI*(.08+u*.86)),.65);
+  const r=len*(Math.cos(A-B*u)-Math.cos(A))/B-.12*v*v*w;
+  const y=len*(Math.sin(A)-Math.sin(A-B*u))/B+.3*v*v*w+.04*Math.sin(v*5+i)*u*u-layer*.01;
+  const s=v*w*(.35+.65*bloom);
+  return [r*Math.cos(phi)-s*Math.sin(phi),y,r*Math.sin(phi)+s*Math.cos(phi)];
+}
+
+function render(t){
+  const bloom=ease((t-.3)/5),grow=.35+.65*ease(t/3.5);
+  const yaw=t*.35,cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(.95),sp=Math.sin(.95);
+  const size=Math.min(W*.46,H*.44)*grow;
+  const zbuf=new Map();
+  const view=([x,y,z])=>{
+    const X=x*cy-z*sy,Z=x*sy+z*cy;
+    return [X,y*cp-Z*sp,y*sp+Z*cp];
+  };
+  LAYERS.forEach(([n],layer)=>{
+    for(let i=0;i<n;i++)for(let a=0;a<=26;a++)for(let b=0;b<=26;b++){
+      const u=a/26,v=b/13-1;
+      const p=view(petal(layer,i,u,v,bloom));
+      const col=Math.round((W/2+p[0]*size)/cw),row=Math.round((H*.54-(p[1]-.2)*size)/ch);
+      const key=row*cols+col,old=zbuf.get(key);
+      if(col<0||col>=cols||(old&&old.z>p[2]))continue;
+      const q=view(petal(layer,i,u+.03,v,bloom)),s=view(petal(layer,i,u,v+.05,bloom));
+      const e=[q[0]-p[0],q[1]-p[1],q[2]-p[2]],f=[s[0]-p[0],s[1]-p[1],s[2]-p[2]];
+      const nx=e[1]*f[2]-e[2]*f[1],ny=e[2]*f[0]-e[0]*f[2],nz=e[0]*f[1]-e[1]*f[0];
+      const diff=Math.abs(-.4*nx+.65*ny+.65*nz)/(Math.hypot(nx,ny,nz)||1);
+      const rim=(u>.9||Math.abs(v)>.88)?.3:0;
+      const light=clamp(diff*diff*.65+u*.25+rim-.04*layer);
+      zbuf.set(key,{z:p[2],x:col*cw,y:row*ch,c:Math.min(7,light*8|0),l:WORD[(col+row*3)%WORD.length]});
+    }
+  });
+  cells=[...zbuf.values()];
+  const core=view([0,.22,0]);
+  cells.push({z:9,x:W/2+core[0]*size,y:H*.54-(core[1]-.2)*size,c:6,l:"•"});
+}
+
+function shade(dt){
+  if(!parts)parts=cells.filter(c=>atlas[c.l]).map(c=>({...c,vx:(Math.random()*.25+(c.x-W/2)/W*.3)*W,vy:((c.y-H/2)/H*.3+Math.random()*.2-.12)*W}));
+  for(const p of parts){
+    p.vx+=W*.25*dt;p.x+=p.vx*dt;p.y+=p.vy*dt;
+  }
+}
+
+const source=[petal,render,shade].map(String).join("\n").split("\n");
+let shown=-1,last=0;
+
+function frame(now){
+  if(start===null)start=now;
+  const t=((now-start)/1000)%DUR,dt=Math.min(.05,(now-last)/1000);
+  last=now;
+  g.globalAlpha=1;
+  g.clearRect(0,0,W,H);
+  if(t<11.5){parts=null;render(t)}else{shade(dt);g.globalAlpha=1-ease((t-12)/2.8)}
+  for(const c of parts||cells){
+    if(atlas[c.l])g.drawImage(atlas[c.l][c.c],c.x,c.y);
+    else{g.fillStyle="#ffe066";g.beginPath();g.arc(c.x,c.y,cw*.7,0,7);g.fill()}
+  }
+  const line=Math.floor(now/450)%source.length;
+  if(line!==shown){
+    shown=line;
+    code.replaceChildren(...[-2,-1,0,1,2].map(k=>{
+      const d=document.createElement("div");
+      d.textContent=source[line+k]||"";
+      if(!k)d.className="on";
+      return d;
+    }));
+  }
+  requestAnimationFrame(frame);
+}
+
+addEventListener("resize",resize);
+cv.addEventListener("click",()=>{start=null;parts=null});
+resize();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
